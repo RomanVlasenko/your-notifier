@@ -106,6 +106,27 @@ var ss = {
         });
     },
 
+    // Removes entries that were stored without a URL, along with their data and keys.
+    // A key with no sync entry at all is kept: it may not have synced yet.
+    deleteBrokenRules: function (ruleIds) {
+        if (ruleIds.length == 0) {
+            return Promise.resolve();
+        }
+        return new Promise(function (resolve) {
+            chromeAPI.sync.get(ruleIds, resolve);
+        }).then(function (stored) {
+            return _.reduce(_.keys(stored), function (previous, ruleId) {
+                return previous
+                    .then(function () {
+                        return Promise.all([ss.deleteRule(ruleId), sl.deleteRule(ruleId)]);
+                    })
+                    .then(function () {
+                        return storageUtils.deleteRuleKey(ruleId);
+                    });
+            }, Promise.resolve());
+        });
+    },
+
     deleteRule: function (ruleId) {
         return new Promise(function (resolve) {
             chromeAPI.sync.remove(ruleId, function () {

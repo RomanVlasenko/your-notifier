@@ -721,7 +721,7 @@ function onClearHistoryClick($additionalPanel, ruleWithHistory) {
     ruleStorage.readRule(ruleWithHistory.id).then(function (rule) {
         rule.history = [];
 
-        ruleStorage.saveRule(rule).then(function () {
+        ruleStorage.updateRule(rule).then(function () {
             updateHistory($additionalPanel.find("table.history"), rule)
         });
     });

@@ -5,8 +5,7 @@ var storageQueue = {
 
     // Queue a storage operation to run sequentially
     enqueue: function(operation) {
-        var self = this;
-        this._queue = this._queue
+        var result = this._queue
             .then(function() {
                 return operation();
             })
@@ -14,7 +13,9 @@ var storageQueue = {
                 console.error('[StorageQueue] Operation failed:', err);
                 throw err;
             });
-        return this._queue;
+        // The caller gets the failure, but the next operation must still run
+        this._queue = result.catch(function() {});
+        return result;
     },
 
     // Pause sync listener during batch operations
@@ -62,26 +63,25 @@ var ruleStorage = {
         });
     },
 
+    // Updates an existing rule only, so a late write can't bring back a deleted one.
+    // Resolves to true if the rule was saved.
     updateRule: function (rule) {
-        var self = this;
         return storageQueue.enqueue(function() {
-            return Promise.all([ss.readRule(rule.id), sl.readRule(rule.id)])
-                .then(function (results) {
-                    var exRule = Object.assign({}, results[0], results[1]);
-                    if (!_.isUndefined(exRule) && !_.isEmpty(exRule)) {
-                        storageQueue.pauseSyncListener();
-                        return Promise.all([sl.saveRule(rule), ss.saveRule(rule)])
-                            .then(function(result) {
-                                storageQueue.resumeSyncListener();
-                                return result;
-                            })
-                            .catch(function(err) {
-                                storageQueue.resumeSyncListener();
-                                throw err;
-                            });
-                    }
-                    return Promise.resolve();
-                });
+            return storageUtils.readRuleKeys().then(function (ruleKeys) {
+                if (!_.contains(ruleKeys, rule.id)) {
+                    return false;
+                }
+                storageQueue.pauseSyncListener();
+                return Promise.all([sl.saveRule(rule), ss.saveRule(rule)])
+                    .then(function() {
+                        storageQueue.resumeSyncListener();
+                        return true;
+                    })
+                    .catch(function(err) {
+                        storageQueue.resumeSyncListener();
+                        throw err;
+                    });
+            });
         });
     },
 
@@ -110,7 +110,10 @@ var ruleStorage = {
     deleteRule: function (ruleId) {
         return storageQueue.enqueue(function() {
             storageQueue.pauseSyncListener();
-            return ss.deleteRule(ruleId)
+            return Promise.all([ss.deleteRule(ruleId), sl.deleteRule(ruleId)])
+                .then(function () {
+                    return storageUtils.deleteRuleKey(ruleId);
+                })
                 .then(function(result) {
                     storageQueue.resumeSyncListener();
                     return result;
@@ -139,7 +142,14 @@ var ruleStorage = {
                         rules.push(mergedRule);
                     });
 
-                    return rules;
+                    // A rule without a URL can't be displayed or checked
+                    var broken = _.reject(rules, function (rule) {
+                        return rule.url;
+                    });
+
+                    return ss.deleteBrokenRules(_.pluck(broken, "id")).then(function () {
+                        return _.difference(rules, broken);
+                    });
                 });
             });
         });

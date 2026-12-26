@@ -177,7 +177,7 @@ chromeAPI.runtime.onMessage.addListener(function (request, sender, sendResponse)
                 return ruleStorage.readRule(request.ruleId);
             })
             .then(function (rule) {
-                if (!rule) {
+                if (!rule || !rule.url) {
                     console.error('[Background] Rule not found:', request.ruleId);
                     return Promise.resolve();
                 }
@@ -191,11 +191,9 @@ chromeAPI.runtime.onMessage.addListener(function (request, sender, sendResponse)
                         updatedRule.lastUpdated = new Date().getTime();
                         console.log('[Background] Updated lastUpdated to:', updatedRule.lastUpdated);
 
-                        ruleStorage.saveRule(updatedRule).then(function () {
-                            console.log('[Background] Updated rule saved');
-
-                            // Notify if value changed
-                            if (updatedRule.new) {
+                        ruleStorage.updateRule(updatedRule).then(function (saved) {
+                            // Notify if value changed and the rule wasn't deleted meanwhile
+                            if (saved && updatedRule.new) {
                                 notifications.onRuleUpdated(updatedRule);
                             }
 
@@ -475,11 +473,16 @@ function performScheduledChecking() {
 
                             if (rule.lastUpdated <= new Date().getTime() - getUpdateInterval(rule)) {
                                 ruleStorage.readRule(rule.id).then(function (r) {
+                                    if (!r.url) {
+                                        return; // Deleted while waiting for its turn
+                                    }
                                     checkAndUpdate(r, function (updatedRule) {
                                         // Update lastUpdated AFTER check completes
                                         updatedRule.lastUpdated = new Date().getTime();
-                                        ruleStorage.saveRule(updatedRule).then(function () {
-                                            onRuleUpdated(updatedRule);
+                                        ruleStorage.updateRule(updatedRule).then(function (saved) {
+                                            if (saved) {
+                                                onRuleUpdated(updatedRule);
+                                            }
                                         });
                                     });
                                 });
